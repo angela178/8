@@ -1,43 +1,59 @@
-name: Build WERKO7 IPA
+name: Build unsigned IPA
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [3106, main]
+  pull_request:
+    branches: [3106, main]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
-runs-on: macos-15-intel    runs-on: 
-
+    runs-on: macos-15-intel
     steps:
-      - name: Descargar proyecto
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Mostrar versión de Xcode
-        run: xcodebuild -version
-
-      - name: Compilar IPA
+      - name: Show Xcode and scheme
         run: |
-          xcodebuild \
-            -project ThreeOneOSSix.xcodeproj \
-            -scheme 3106 \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
+          PROJECT="ThreeOneOSSix.xcodeproj"
+          test -d "$PROJECT" || { echo "ERROR: $PROJECT not found in $(pwd)" >&2; exit 1; }
+          xcodebuild -version
+          xcodebuild -list -project "$PROJECT"
+
+      - name: Policy tests
+        run: bash Tests/run_policy_tests.sh
+
+      - name: Build
+        run: |
+          mkdir -p ThreeOneOSSix/PackageFiles
+          PROJECT="ThreeOneOSSix.xcodeproj"
+          SCHEME="3106"
+          test -d "$PROJECT" || { echo "ERROR: $PROJECT not found; expected ThreeOneOSSix.xcodeproj." >&2; exit 1; }
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Crear IPA
+      - name: Package unsigned IPA
         run: |
-          mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/3106.app Payload/
-          zip -r WERKO7.ipa Payload
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/3106.app"
+          test -d "$APP" || { echo "ERROR: built app not found at $APP" >&2; exit 1; }
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry "3106-${VERSION}-unsigned.ipa" Payload
+          shasum -a 256 "3106-${VERSION}-unsigned.ipa"
+          echo "IPA=3106-${VERSION}-unsigned.ipa" >> "$GITHUB_ENV"
+          echo "IPA_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "IPA_BUILD=${BUILD}" >> "$GITHUB_ENV"
 
-      - name: Descargar IPA
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: WERKO7-IPA
-          path: WERKO7.ipa
+          name: 3106-unsigned-ipa
+          path: "3106-*-unsigned.ipa"
